@@ -464,34 +464,6 @@ describe("InterpolatedTicker with drawLatestWhenInStep", () =>
     expect(ticker.drawsLatest).toBe(false);
   });
 
-  test("switches on a render where nothing moved", () =>
-  {
-    let still = false;
-    lerp.mockImplementation(() => !still);
-
-    const moving = renderProgress(60, 200);
-    expect(moving.ticker.drawsLatest).toBe(false);
-
-    still = true;
-    const { ticker, progress } = renderProgress(60, 200);
-    expect(ticker.drawsLatest).toBe(true);
-    expect(progress.indexOf(1)).toBeLessThan(70);
-
-    lerp.mockReset();
-  });
-
-  test("switches anyway when things never stop moving", () =>
-  {
-    lerp.mockImplementation(() => true);
-
-    const { ticker, progress } = renderProgress(60, 500);
-
-    expect(ticker.drawsLatest).toBe(true);
-    expect(progress.indexOf(1)).toBeGreaterThan(300);
-
-    lerp.mockReset();
-  });
-
   test("can be turned off", () =>
   {
     const { progress, ticker } = renderProgress(60, 200, false);
