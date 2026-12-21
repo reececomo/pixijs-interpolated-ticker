@@ -547,9 +547,11 @@ describe("InterpolatedTicker renderFPS", () =>
     expect(renderRate(fps, hz)).toBeCloseTo(fps, 0);
   });
 
-  test("holds through timestamp jitter", () =>
+  test.each([
+    [30, 144, 1], [60, 60, 3], [30, 60, 3], [120, 120, 2],
+  ])("holds %ifps on a %iHz display through ±%ims of jitter", (fps, hz, jitterMS) =>
   {
-    expect(renderRate(30, 144, 1)).toBeCloseTo(30, 0);
+    expect(renderRate(fps, hz, jitterMS)).toBeCloseTo(fps, 0);
   });
 
   test("renders every frame on a display slower than renderFPS", () =>
