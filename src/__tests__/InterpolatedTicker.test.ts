@@ -141,6 +141,18 @@ describe("InterpolatedTicker", () =>
     expect(unlerp).toHaveBeenCalled();
   });
 
+  test("captures once per frame, before the last update", () =>
+  {
+    const calls: string[] = [];
+    capture.mockImplementation(() => calls.push("capture"));
+    ticker.start({ update: () => calls.push("update") });
+
+    step(1000 / 60 * 2.5);
+
+    expect(calls).toEqual(["update", "capture", "update"]);
+    capture.mockReset();
+  });
+
   test("skips lerp if interpolation = false", () =>
   {
     ticker.interpolation = false;

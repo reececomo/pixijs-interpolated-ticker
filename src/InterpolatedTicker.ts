@@ -316,10 +316,13 @@ export class InterpolatedTicker
       //
       while (clock.accumulatedMS >= fixedDeltaMS)
       {
-        blendFrame = this.interpolation;
-        if (blendFrame) interpolator.capture(stage);
-        updateFn(fixedDeltaMS);
         clock.accumulatedMS -= fixedDeltaMS;
+        blendFrame = this.interpolation;
+
+        // only the last update's starting state is blended from
+        if (blendFrame && clock.accumulatedMS < fixedDeltaMS) interpolator.capture(stage);
+
+        updateFn(fixedDeltaMS);
       }
 
       // -------------------------------------
