@@ -130,8 +130,9 @@ export interface InterpolatedTickerOptions
   renderFPS?: number;
 
   /**
-   * When `renderFPS` set, this is the maximum tolerance in milliseconds for
-   * limiting the render frame interval.
+   * When `renderFPS` set, how much earlier than its slot a render may come,
+   * in milliseconds. Never more than half a display frame, so renders
+   * average `renderFPS` on any display faster than it.
    *
    * @default 7
    */
@@ -236,7 +237,7 @@ export class InterpolatedTicker
   /** @internal */ private _$fpsIntervalMS: number;
   /** @internal */ private _$fpsPrecision: number;
   /** @internal */ private _$renderFPS = 0;
-  /** @internal */ private _$minRenderMS = 0;
+  /** @internal */ private _$renderIntervalMS = 0;
 
   // ----- Constructor: -----
 
@@ -292,17 +293,7 @@ export class InterpolatedTicker
     value = Math.max(value, 0);
     this._$renderFPS = value;
 
-    if (value)
-    {
-      const avgIntervalMS = 1000/value;
-      const minIntervalMS = avgIntervalMS - this._$renderIntervalToleranceMS;
-
-      this._$minRenderMS = Math.max(0, minIntervalMS);
-    }
-    else
-    {
-      this._$minRenderMS = 0;
-    }
+    this._$renderIntervalMS = value ? 1000/value : 0;
   }
 
   // ----- Methods: -----
@@ -352,6 +343,8 @@ export class InterpolatedTicker
       snapDebtMS: 0,
       /** The leftover time at the last render. */
       renderAccumulatedMS: 0,
+      /** When the next render is due, with `renderFPS` set. */
+      nextRenderAt: now + this._$renderIntervalMS,
     };
 
     const step = { updatesSinceRender: 0, inStepRenders: 0, outOfStepRenders: 0, waitedRenders: 0, isReady: false };
@@ -445,11 +438,31 @@ export class InterpolatedTicker
       // Render frame:
       // -------------------------------------
       //
-      const rendernow = performance.now();
-      const renderMS = rendernow - clock.renderthen;
+      let isRenderDue = true;
+      const renderIntervalMS = this._$renderIntervalMS;
 
-      if (renderMS >= this._$minRenderMS)
+      if (renderIntervalMS > 0)
       {
+        // renders keep to a fixed schedule, so they average renderFPS: timed
+        // from the last render instead, each would round up to whole frames
+        const toleranceMS = Math.min(this._$renderIntervalToleranceMS, elapsedMS / 2);
+
+        isRenderDue = now >= clock.nextRenderAt - toleranceMS;
+
+        if (isRenderDue)
+        {
+          // more than a render behind (a stall, or renderFPS just set): restart it
+          if (now - clock.nextRenderAt > renderIntervalMS) clock.nextRenderAt = now;
+
+          clock.nextRenderAt += renderIntervalMS;
+        }
+      }
+
+      if (isRenderDue)
+      {
+        const rendernow = performance.now();
+        const renderMS = rendernow - clock.renderthen;
+
         clock.renderthen = rendernow;
 
         if (drawLatestWhenInStep) trackStep();
