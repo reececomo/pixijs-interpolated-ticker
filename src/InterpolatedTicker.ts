@@ -112,6 +112,8 @@ export interface InterpolatedTickerOptions
    * Frame times within 1ms of a whole number of updates are snapped to it.
    * It switches after about 60 renders in step, and back on a render with no
    * update or two out of step in a row, so it never flips frame to frame.
+   * It switches on a render where nothing moved, so the switch can't be seen,
+   * unless that takes over 300 renders.
    *
    * @default true
    */
@@ -170,6 +172,12 @@ const IN_STEP_TOLERANCE_MS = 0.01;
 
 /** About a second at 60Hz, so a lucky run of frames does not switch it. */
 const IN_STEP_RENDERS_TO_DRAW_LATEST = 60;
+
+/**
+ * Renders to wait, once in step, for one where nothing moved. Switching there
+ * can't be seen; switching while things move makes them jump an update ahead.
+ */
+const MAX_RENDERS_TO_WAIT_FOR_STILL = 300;
 
 /** One out-of-step render is a snapping correction; two in a row is the display. */
 const OUT_OF_STEP_RENDERS_TO_BLEND = 2;
@@ -346,7 +354,7 @@ export class InterpolatedTicker
       renderAccumulatedMS: 0,
     };
 
-    const step = { updatesSinceRender: 0, inStepRenders: 0, outOfStepRenders: 0 };
+    const step = { updatesSinceRender: 0, inStepRenders: 0, outOfStepRenders: 0, waitedRenders: 0, isReady: false };
 
     /** Whether the last update was captured, so renders can blend from it. */
     let blendFrame = false;
@@ -370,13 +378,15 @@ export class InterpolatedTicker
         step.outOfStepRenders = 0;
 
         if (step.inStepRenders < IN_STEP_RENDERS_TO_DRAW_LATEST) step.inStepRenders++;
-        else this._$drawsLatest = true;
+        else step.isReady = true;
 
         return;
       }
 
       step.inStepRenders = 0;
       step.outOfStepRenders++;
+      step.isReady = false;
+      step.waitedRenders = 0;
 
       if (updates === 0 || step.outOfStepRenders >= OUT_OF_STEP_RENDERS_TO_BLEND)
       {
@@ -452,7 +462,15 @@ export class InterpolatedTicker
 
         // pre-render hooks
         prepareRenderFn(renderMS);
-        if (blendFrame) interpolator.lerp(progress);
+        const moved = blendFrame && interpolator.lerp(progress);
+
+        if (step.isReady && !this._$drawsLatest)
+        {
+          // this render shows the latest already when nothing moved, so the
+          // next can draw it without a jump
+          if (!moved || ++step.waitedRenders >= MAX_RENDERS_TO_WAIT_FOR_STILL) this._$drawsLatest = true;
+        }
+
         renderFn(renderMS, progress);
 
         // PIXI render

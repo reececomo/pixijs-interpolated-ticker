@@ -227,8 +227,9 @@ export class ContainerInterpolator
    * This should be called before render.
    *
    * @param t - Blend value (0, 1)
+   * @returns Whether any container moved between the two states.
    */
-  public readonly lerp: (t: number) => void;
+  public readonly lerp: (t: number) => boolean;
 
   /**
    * Restore containers to real values.
@@ -382,10 +383,12 @@ export class ContainerInterpolator
 
     // Temporaries are locals, not closure variables: V8 boxes a double
     // written to a closure variable, which would allocate on every frame.
-    this.lerp = (t: number): void =>
+    this.lerp = (t: number): boolean =>
     {
       // clamp
       t = Math.min(1, Math.max(0, t));
+
+      let moved = false;
 
       for (let i = 0; i < count; i++)
       {
@@ -479,7 +482,10 @@ export class ContainerInterpolator
         }
 
         values[j + kOffset.FLAGS] = changeMask;
+        if (changeMask !== 0) moved = true;
       }
+
+      return moved;
     };
 
     this.unlerp = (): void =>
