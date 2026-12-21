@@ -1,6 +1,7 @@
 import type { Container } from "pixi.js";
 import { fpsCounter } from "./fps";
 import { ContainerInterpolator, ContainerInterpolatorOptions } from "./ContainerInterpolator";
+import { snapFrameMS } from "./snapFrameMS";
 
 
 interface IRendererLike {
@@ -103,6 +104,20 @@ export interface InterpolatedTickerOptions
   interpolationOptions?: ContainerInterpolatorOptions;
 
   /**
+   * Draw the latest update instead of blending while every render advances
+   * the same whole number of updates, e.g. a 30, 60 or 120Hz display at
+   * 120 updates a second. Blending there only ever draws the previous update,
+   * so this is as smooth and one update sooner.
+   *
+   * Frame times within 1ms of a whole number of updates are snapped to it.
+   * It switches after about 60 renders in step, and back on a render with no
+   * update or two out of step in a row, so it never flips frame to frame.
+   *
+   * @default true
+   */
+  drawLatestWhenInStep?: boolean;
+
+  /**
    * The display refresh rate to target (in frames per second). Actual render
    * rate will vary on different displays.
    *
@@ -147,6 +162,18 @@ export interface InterpolatedTickerOptions
 
 const EMPTY = (): void => {};
 
+/** Float error must not cost an update when a frame is exactly one long. */
+const UPDATE_EPSILON_MS = 1e-6;
+
+/** How far the leftover time may move between two renders that are in step. */
+const IN_STEP_TOLERANCE_MS = 0.01;
+
+/** About a second at 60Hz, so a lucky run of frames does not switch it. */
+const IN_STEP_RENDERS_TO_DRAW_LATEST = 60;
+
+/** One out-of-step render is a snapping correction; two in a row is the display. */
+const OUT_OF_STEP_RENDERS_TO_BLEND = 2;
+
 type InterpolatedTickerEvent = {
   ["devicefps"] : [devicefps: number];
   ["fps"]       : [fps: number];
@@ -186,6 +213,8 @@ export class InterpolatedTicker
 
   /** @internal */ private _$listeners: { [E in keyof InterpolatedTickerEvent]?: Listener<E>[] } = {};
   /** @internal */ private _$interpolationOptions?: ContainerInterpolatorOptions;
+  /** @internal */ private _$drawLatestWhenInStep: boolean;
+  /** @internal */ private _$drawsLatest = false;
 
   // ----- Fixed timestep loop properties: -----
 
@@ -211,6 +240,7 @@ export class InterpolatedTicker
     this.renderer = options.renderer;
     this.stage = options.stage;
     this._$interpolationOptions = options.interpolationOptions;
+    this._$drawLatestWhenInStep = options.drawLatestWhenInStep ?? true;
 
     this._$maxFrameTimeMS = options.maxFrameTimeMS ?? this.fixedDeltaMS * 3;
     this._$renderIntervalToleranceMS = options.renderIntervalToleranceMS ?? 7;
@@ -229,6 +259,15 @@ export class InterpolatedTicker
   public get started(): boolean
   {
     return this._$rafRequestId != null;
+  }
+
+  /**
+   * Whether renders draw the latest update rather than blending, as set by
+   * `drawLatestWhenInStep`.
+   */
+  public get drawsLatest(): boolean
+  {
+    return this._$drawsLatest;
   }
 
   /**
@@ -294,8 +333,56 @@ export class InterpolatedTicker
     const fixedDeltaMS = this.fixedDeltaMS;
     const now = performance.now();
 
-    const clock = { then: now, renderthen: now, accumulatedMS: 0 };
+    const drawLatestWhenInStep = this._$drawLatestWhenInStep;
+    const epsilonMS = drawLatestWhenInStep ? UPDATE_EPSILON_MS : 0;
+
+    const clock = {
+      then: now,
+      renderthen: now,
+      accumulatedMS: 0,
+      /** Real time snapping has left out, paid back an update at a time. */
+      snapDebtMS: 0,
+      /** The leftover time at the last render. */
+      renderAccumulatedMS: 0,
+    };
+
+    const step = { updatesSinceRender: 0, inStepRenders: 0, outOfStepRenders: 0 };
+
+    /** Whether the last update was captured, so renders can blend from it. */
     let blendFrame = false;
+
+    this._$drawsLatest = false;
+
+    /** Whether this render advanced by whole updates, the same as the last. */
+    const trackStep = (): void =>
+    {
+      const updates = step.updatesSinceRender;
+      const accumulatedMS = clock.accumulatedMS;
+
+      const isInStep = updates > 0
+        && Math.abs(accumulatedMS - clock.renderAccumulatedMS) <= IN_STEP_TOLERANCE_MS;
+
+      step.updatesSinceRender = 0;
+      clock.renderAccumulatedMS = accumulatedMS;
+
+      if (isInStep)
+      {
+        step.outOfStepRenders = 0;
+
+        if (step.inStepRenders < IN_STEP_RENDERS_TO_DRAW_LATEST) step.inStepRenders++;
+        else this._$drawsLatest = true;
+
+        return;
+      }
+
+      step.inStepRenders = 0;
+      step.outOfStepRenders++;
+
+      if (updates === 0 || step.outOfStepRenders >= OUT_OF_STEP_RENDERS_TO_BLEND)
+      {
+        this._$drawsLatest = false;
+      }
+    };
 
     const frameHandler = (now: DOMHighResTimeStamp): void =>
     {
@@ -307,22 +394,41 @@ export class InterpolatedTicker
       clock.then = now;
       trackDeviceFPS(elapsedMS);
 
+      let advanceMS = elapsedMS;
+
+      if (drawLatestWhenInStep)
+      {
+        advanceMS = snapFrameMS(elapsedMS, fixedDeltaMS);
+        clock.snapDebtMS += elapsedMS - advanceMS;
+
+        if (Math.abs(clock.snapDebtMS) >= fixedDeltaMS)
+        {
+          advanceMS += clock.snapDebtMS;
+          clock.snapDebtMS = 0;
+        }
+      }
+
       // accumulate scaled time
-      clock.accumulatedMS += this.speed * Math.min(elapsedMS, this._$maxFrameTimeMS);
+      clock.accumulatedMS += this.speed * Math.min(Math.max(0, advanceMS), this._$maxFrameTimeMS);
 
       // -------------------------------------
       // Fixed timestep update:
       // -------------------------------------
       //
-      while (clock.accumulatedMS >= fixedDeltaMS)
+      while (clock.accumulatedMS + epsilonMS >= fixedDeltaMS)
       {
-        clock.accumulatedMS -= fixedDeltaMS;
-        blendFrame = this.interpolation;
+        clock.accumulatedMS = Math.max(0, clock.accumulatedMS - fixedDeltaMS);
 
-        // only the last update's starting state is blended from
-        if (blendFrame && clock.accumulatedMS < fixedDeltaMS) interpolator.capture(stage);
+        // only the last update's starting state is blended from, and not at
+        // all while drawing the latest
+        if (clock.accumulatedMS + epsilonMS < fixedDeltaMS)
+        {
+          blendFrame = this.interpolation && !this._$drawsLatest;
+          if (blendFrame) interpolator.capture(stage);
+        }
 
         updateFn(fixedDeltaMS);
+        step.updatesSinceRender++;
       }
 
       // -------------------------------------
@@ -335,6 +441,13 @@ export class InterpolatedTicker
       if (renderMS >= this._$minRenderMS)
       {
         clock.renderthen = rendernow;
+
+        if (drawLatestWhenInStep) trackStep();
+
+        // the render that switches back has no capture yet, so it draws the
+        // latest once more
+        if (this._$drawsLatest) blendFrame = false;
+
         const progress = blendFrame ? clock.accumulatedMS/fixedDeltaMS : 1;
 
         // pre-render hooks

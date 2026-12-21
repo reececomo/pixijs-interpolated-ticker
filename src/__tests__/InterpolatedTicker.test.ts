@@ -177,7 +177,8 @@ describe("InterpolatedTicker", () =>
 
   test("passes progress to render hook and interpolator", () =>
   {
-    const ticker = new InterpolatedTicker({ renderer, stage, fixedDeltaMS: 10 });
+    // unsnapped: a 3ms frame would otherwise snap to a third of an update
+    const ticker = new InterpolatedTicker({ renderer, stage, fixedDeltaMS: 10, drawLatestWhenInStep: false });
     const update = jest.fn();
     const render = jest.fn();
     ticker.start({ update, render });
@@ -384,5 +385,130 @@ describe("InterpolatedTicker with a v8 renderer", () =>
     expect(legacy.render).toHaveBeenCalledTimes(2);
     expect(legacy.render).toHaveBeenNthCalledWith(1, stage);
     expect(legacy.render).toHaveBeenNthCalledWith(2, stage);
+  });
+});
+
+describe("InterpolatedTicker with drawLatestWhenInStep", () =>
+{
+  const UPDATE_120 = 1000 / 120;
+
+  beforeEach(() =>
+  {
+    now = 0;
+    capture.mockClear();
+    lerp.mockClear();
+  });
+
+  /** The progress of each render, at a steady display refresh rate. */
+  function renderProgress(displayHz: number, frames: number, drawLatestWhenInStep?: boolean)
+  {
+    const ticker = new InterpolatedTicker({
+      renderer: { render: jest.fn() },
+      stage: new Container(),
+      fixedDeltaMS: UPDATE_120,
+      maxFrameTimeMS: 1000,
+      drawLatestWhenInStep,
+    });
+    const progress: number[] = [];
+
+    ticker.start({ update: jest.fn(), render: (_, p) => progress.push(p) });
+
+    const start = now;
+    for (let frame = 1; frame <= frames; frame++)
+    {
+      now = start + frame * 1000 / displayHz;
+      rafCb!(now);
+    }
+
+    ticker.stop();
+
+    return { progress, ticker };
+  }
+
+  test.each([30, 60, 120])("draws the latest update on a %iHz display", (hz) =>
+  {
+    const { progress, ticker } = renderProgress(hz, 200);
+
+    expect(progress.slice(100).every((p) => p === 1)).toBe(true);
+    expect(ticker.drawsLatest).toBe(true);
+  });
+
+  test("stops capturing and lerping once it draws the latest", () =>
+  {
+    renderProgress(60, 200);
+
+    // ~61 renders to switch, out of 200
+    expect(capture.mock.calls.length).toBeLessThan(70);
+    expect(lerp.mock.calls.length).toBeLessThanOrEqual(capture.mock.calls.length);
+  });
+
+  test("stays on the latest update through 59.94Hz corrections", () =>
+  {
+    const { progress } = renderProgress(59.94, 3000);
+
+    expect(progress.slice(100).every((p) => p === 1)).toBe(true);
+  });
+
+  test("blends until the display has kept in step for a while", () =>
+  {
+    const { progress } = renderProgress(60, 200);
+
+    expect(progress.slice(0, 50).every((p) => p === 0)).toBe(true);
+  });
+
+  test.each([144, 240, 50])("keeps blending on a %iHz display", (hz) =>
+  {
+    const { progress, ticker } = renderProgress(hz, 500);
+
+    expect(progress.slice(100).some((p) => p < 1)).toBe(true);
+    expect(ticker.drawsLatest).toBe(false);
+  });
+
+  test("can be turned off", () =>
+  {
+    const { progress, ticker } = renderProgress(60, 200, false);
+
+    expect(progress.every((p) => p < 1)).toBe(true);
+    expect(ticker.drawsLatest).toBe(false);
+  });
+
+  /**
+   * Simulation time each render shows, at the given display rates in turn.
+   */
+  function shownTimes(phases: Array<[hz: number, frames: number]>)
+  {
+    let updates = 0;
+    const shown: number[] = [];
+    const ticker = new InterpolatedTicker({
+      renderer: { render: jest.fn() },
+      stage: new Container(),
+      fixedDeltaMS: UPDATE_120,
+      maxFrameTimeMS: 1000,
+    });
+
+    ticker.start({
+      update: () => updates++,
+      render: (_, p) => shown.push((updates - 1 + p) * UPDATE_120),
+    });
+
+    for (const [hz, frames] of phases)
+    {
+      for (let frame = 0; frame < frames; frame++)
+      {
+        now += 1000 / hz;
+        rafCb!(now);
+      }
+    }
+
+    ticker.stop();
+
+    return shown;
+  }
+
+  test("never goes back in time when it switches", () =>
+  {
+    const shown = shownTimes([[60, 200], [144, 300], [60, 300]]);
+
+    for (let i = 1; i < shown.length; i++) expect(shown[i]).toBeGreaterThanOrEqual(shown[i - 1]!);
   });
 });

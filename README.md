@@ -189,6 +189,16 @@ new InterpolatedTicker(options: {
     },
 
     /**
+     * Draw the latest update instead of blending while every render advances
+     * the same whole number of updates (e.g. 30, 60 or 120Hz displays at 120
+     * updates a second): as smooth, and one update sooner. Switches after
+     * about 60 renders in step, and back when they stop.
+     *
+     * @default true
+     */
+    drawLatestWhenInStep?: boolean;
+
+    /**
      * The display refresh rate to target (in frames per second). Actual render
      * rate will vary on different displays.
      *
