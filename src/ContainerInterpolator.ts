@@ -14,6 +14,26 @@ interface PixiCompatibilityContainer
   _$hasDoubleTransform?: boolean;
 }
 
+interface ChangeIdContainer
+{
+  /** v8.2.6+ */
+  _didContainerChangeTick?: number;
+
+  /** v8.0–8.2.5 */
+  _didChangeId?: number;
+
+  /** v6–v7 */
+  transform?: { _localID: number };
+}
+
+/** PixiJS bumps it on every transform change. */
+function changeIdOf(container: Container): number
+{
+  const c = container as unknown as ChangeIdContainer;
+
+  return c._didContainerChangeTick ?? c._didChangeId ?? c.transform!._localID;
+}
+
 interface PointLike
 {
   x: number;
@@ -30,6 +50,30 @@ interface PointLike
  * that are only read keep the old class, and while `capture` and `lerp` keep
  * reading them, V8 abandons optimizing those functions every time it tries.
  */
+interface LazyPointsContainer
+{
+  /** v8 creates these on first access through the public getter. */
+  _scale?: Container["scale"];
+  _skew?: Container["skew"];
+  _pivot?: Container["pivot"];
+}
+
+// v8's public getters are not inlined, and cost as much as the rest of capture
+function scaleOf(container: Container): Container["scale"]
+{
+  return (container as unknown as LazyPointsContainer)._scale ?? container.scale;
+}
+
+function skewOf(container: Container): Container["skew"]
+{
+  return (container as unknown as LazyPointsContainer)._skew ?? container.skew;
+}
+
+function pivotOf(container: Container): Container["pivot"]
+{
+  return (container as unknown as LazyPointsContainer)._pivot ?? container.pivot;
+}
+
 function useDoubleTransform(container: Container): void
 {
   const rotation = container.rotation;
@@ -108,7 +152,7 @@ export interface ContainerInterpolatorOptions
 /**
  * - flags
  */
-const CONTAINER_HEADERS = 1;
+const CONTAINER_HEADERS = 2;
 
 /**
  * - position.x
@@ -122,7 +166,7 @@ const CONTAINER_HEADERS = 1;
  * - pivot.y
  */
 const CONTAINER_PROPS_FULL = 9;
-const BYTES_PER_ELEMENT = Float32Array.BYTES_PER_ELEMENT;
+const BYTES_PER_ELEMENT = Float64Array.BYTES_PER_ELEMENT;
 
 const DEFAULT_MAX_POSITION_DELTA = 100;
 const DEFAULT_MAX_PIVOT_DELTA = 100;
@@ -144,6 +188,7 @@ const enum kFlag
 const enum kOffset
 {
   FLAGS,
+  CHANGE_ID,
 
   POSX_0,
   POSX_1,
@@ -260,7 +305,7 @@ export class ContainerInterpolator
 
     // refs:
     let containers = new Array(maxCapacity),
-      values = new Float32Array(initialBuffer),
+      values = new Float64Array(initialBuffer),
       count = 0,
       prevCount = 0;
 
@@ -270,7 +315,7 @@ export class ContainerInterpolator
 
       const newBytes = newCapacity * bytesPerContainer;
       const newBuffer = new ArrayBuffer(newBytes);
-      const newValues = new Float32Array(newBuffer);
+      const newValues = new Float64Array(newBuffer);
 
       newValues.set(values);
 
@@ -335,20 +380,29 @@ export class ContainerInterpolator
 
         count += 1;
 
-        // capture local transform
-        containers[i] = container;
-
         const j = i * containerElements;
+        const changeId = changeIdOf(container);
 
-        values[j + kOffset.POSX_0] = container.position._x;
-        values[j + kOffset.POSY_0] = container.position._y;
-        values[j + kOffset.SCALEX_0] = container.scale._x;
-        values[j + kOffset.SCALEY_0] = container.scale._y;
-        values[j + kOffset.ROT_0] = container.rotation;
-        values[j + kOffset.SKEWX_0] = container.skew._x;
-        values[j + kOffset.SKEWY_0] = container.skew._y;
-        values[j + kOffset.PIVOTX_0] = container.pivot._x;
-        values[j + kOffset.PIVOTY_0] = container.pivot._y;
+        // untouched since its last capture into this slot: the values still hold
+        if (containers[i] !== container || values[j + kOffset.CHANGE_ID] !== changeId)
+        {
+          containers[i] = container;
+
+          const scale = scaleOf(container);
+          const skew = skewOf(container);
+          const pivot = pivotOf(container);
+
+          values[j + kOffset.CHANGE_ID] = changeId;
+          values[j + kOffset.POSX_0] = container.position._x;
+          values[j + kOffset.POSY_0] = container.position._y;
+          values[j + kOffset.SCALEX_0] = scale._x;
+          values[j + kOffset.SCALEY_0] = scale._y;
+          values[j + kOffset.ROT_0] = container.rotation;
+          values[j + kOffset.SKEWX_0] = skew._x;
+          values[j + kOffset.SKEWY_0] = skew._y;
+          values[j + kOffset.PIVOTX_0] = pivot._x;
+          values[j + kOffset.PIVOTY_0] = pivot._y;
+        }
       }
 
       if (hasInterpolatedChildren)
@@ -399,15 +453,27 @@ export class ContainerInterpolator
 
         // capture end values and calculate the total delta
         const j = i * containerElements;
+
+        // untouched since capture, so nothing to blend
+        if (changeIdOf(container) === values[j + kOffset.CHANGE_ID])
+        {
+          values[j + kOffset.FLAGS] = 0;
+          continue;
+        }
+
+        const scale = scaleOf(container);
+        const skew = skewOf(container);
+        const pivot = pivotOf(container);
+
         const deltaPosX = (values[j + kOffset.POSX_1] = container.position._x) - values[j + kOffset.POSX_0]!;
         const deltaPosY = (values[j + kOffset.POSY_1] = container.position._y) - values[j + kOffset.POSY_0]!;
-        const deltaScaleX = (values[j + kOffset.SCALEX_1] = container.scale._x) - values[j + kOffset.SCALEX_0]!;
-        const deltaScaleY = (values[j + kOffset.SCALEY_1] = container.scale._y) - values[j + kOffset.SCALEY_0]!;
+        const deltaScaleX = (values[j + kOffset.SCALEX_1] = scale._x) - values[j + kOffset.SCALEX_0]!;
+        const deltaScaleY = (values[j + kOffset.SCALEY_1] = scale._y) - values[j + kOffset.SCALEY_0]!;
         const deltaRot = (values[j + kOffset.ROT_1] = container.rotation) - values[j + kOffset.ROT_0]!;
-        const deltaSkewX = (values[j + kOffset.SKEWX_1] = container.skew._x) - values[j + kOffset.SKEWX_0]!;
-        const deltaSkewY = (values[j + kOffset.SKEWY_1] = container.skew._y) - values[j + kOffset.SKEWY_0]!;
-        const deltaPivotX = (values[j + kOffset.PIVOTX_1] = container.pivot._x) - values[j + kOffset.PIVOTX_0]!;
-        const deltaPivotY = (values[j + kOffset.PIVOTY_1] = container.pivot._y) - values[j + kOffset.PIVOTY_0]!;
+        const deltaSkewX = (values[j + kOffset.SKEWX_1] = skew._x) - values[j + kOffset.SKEWX_0]!;
+        const deltaSkewY = (values[j + kOffset.SKEWY_1] = skew._y) - values[j + kOffset.SKEWY_0]!;
+        const deltaPivotX = (values[j + kOffset.PIVOTX_1] = pivot._x) - values[j + kOffset.PIVOTX_0]!;
+        const deltaPivotY = (values[j + kOffset.PIVOTY_1] = pivot._y) - values[j + kOffset.PIVOTY_0]!;
 
         // apply interpolation (otherwise remain in t=1 state):
         let changeMask = 0;

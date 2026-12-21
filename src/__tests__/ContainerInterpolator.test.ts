@@ -147,6 +147,51 @@ describe("ContainerInterpolator", () =>
     });
   });
 
+  test("blends a container that moves after frames it sat still", () =>
+  {
+    const frame = (x: number | undefined, t: number): number =>
+    {
+      interpolator.capture(root);
+      if (x !== undefined) child.position.set(x, 0);
+      interpolator.lerp(t);
+      const shown = child.position.x;
+      interpolator.unlerp();
+      return shown;
+    };
+
+    expect(frame(10, 0.5)).toBeCloseTo(5);
+    expect(frame(undefined, 0.5)).toBe(10);
+    expect(frame(undefined, 0.5)).toBe(10);
+    expect(frame(20, 0.5)).toBeCloseTo(15);
+    expect(frame(undefined, 0.5)).toBe(20);
+  });
+
+  test("blends a container rotated or scaled while still in place", () =>
+  {
+    interpolator.capture(root);
+    interpolator.lerp(0.5);
+    interpolator.unlerp();
+
+    interpolator.capture(root);
+    child.rotation = 1;
+    child.scale.set(1.5, 1.5);
+    interpolator.lerp(0.5);
+
+    expect(child.rotation).toBeCloseTo(0.5);
+    expect(child.scale.x).toBeCloseTo(1.25);
+  });
+
+  test("unlerp restores the exact values", () =>
+  {
+    child.position.set(0.1, 0.2);
+    interpolator.capture(root);
+    child.position.set(1.1, 1.3);
+    interpolator.lerp(0.5);
+    interpolator.unlerp();
+
+    expect([child.position.x, child.position.y]).toEqual([1.1, 1.3]);
+  });
+
   test("skips destroyed containers", () =>
   {
     root.position.set(10, 10);
