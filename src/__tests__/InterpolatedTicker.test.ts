@@ -512,3 +512,50 @@ describe("InterpolatedTicker with drawLatestWhenInStep", () =>
     for (let i = 1; i < shown.length; i++) expect(shown[i]).toBeGreaterThanOrEqual(shown[i - 1]!);
   });
 });
+
+describe("InterpolatedTicker renderFPS", () =>
+{
+  beforeEach(() =>
+  {
+    now = 0;
+  });
+
+  /** Renders a second, over ten seconds at a steady display refresh rate. */
+  function renderRate(renderFPS: number, displayHz: number, jitterMS = 0)
+  {
+    const renderer = { render: jest.fn() };
+    const ticker = new InterpolatedTicker({ renderer, stage: new Container(), renderFPS });
+
+    ticker.start({ update: jest.fn() });
+
+    for (let frame = 1; frame <= displayHz * 10; frame++)
+    {
+      now = frame * 1000 / displayHz + (frame % 2 ? jitterMS : -jitterMS);
+      rafCb!(now);
+    }
+
+    ticker.stop();
+
+    return renderer.render.mock.calls.length / 10;
+  }
+
+  test.each([
+    [30, 60], [30, 120], [30, 144], [30, 165], [30, 240],
+    [60, 144], [60, 240], [72, 144],
+  ])("averages %ifps on a %iHz display", (fps, hz) =>
+  {
+    expect(renderRate(fps, hz)).toBeCloseTo(fps, 0);
+  });
+
+  test.each([
+    [30, 144, 1], [60, 60, 3], [30, 60, 3], [120, 120, 2],
+  ])("holds %ifps on a %iHz display through ±%ims of jitter", (fps, hz, jitterMS) =>
+  {
+    expect(renderRate(fps, hz, jitterMS)).toBeCloseTo(fps, 0);
+  });
+
+  test("renders every frame on a display slower than renderFPS", () =>
+  {
+    expect(renderRate(120, 60)).toBeCloseTo(60, 0);
+  });
+});
