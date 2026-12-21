@@ -333,19 +333,8 @@ export class ContainerInterpolator
       prevCount = count;
     };
 
-    // lerp refs:
-    let container: Container;
-    let changeMask: number;
-    let deltaPosX: number;
-    let deltaPosY: number;
-    let deltaRot: number;
-    let deltaScaleX: number;
-    let deltaScaleY: number;
-    let deltaSkewX: number;
-    let deltaSkewY: number;
-    let deltaPivotX: number;
-    let deltaPivotY: number;
-
+    // Temporaries are locals, not closure variables: V8 boxes a double
+    // written to a closure variable, which would allocate on every frame.
     this.lerp = (t: number): void =>
     {
       // clamp
@@ -353,7 +342,7 @@ export class ContainerInterpolator
 
       for (let i = 0; i < count; i++)
       {
-        container = containers[i]!;
+        const container = containers[i]!;
 
         if (container === undefined || container.destroyed)
         {
@@ -363,18 +352,18 @@ export class ContainerInterpolator
 
         // capture end values and calculate the total delta
         const j = i * containerElements;
-        deltaPosX = (values[j + kOffset.POSX_1] = container.position._x) - values[j + kOffset.POSX_0]!;
-        deltaPosY = (values[j + kOffset.POSY_1] = container.position._y) - values[j + kOffset.POSY_0]!;
-        deltaScaleX = (values[j + kOffset.SCALEX_1] = container.scale._x) - values[j + kOffset.SCALEX_0]!;
-        deltaScaleY = (values[j + kOffset.SCALEY_1] = container.scale._y) - values[j + kOffset.SCALEY_0]!;
-        deltaRot = (values[j + kOffset.ROT_1] = container.rotation) - values[j + kOffset.ROT_0]!;
-        deltaSkewX = (values[j + kOffset.SKEWX_1] = container.skew._x) - values[j + kOffset.SKEWX_0]!;
-        deltaSkewY = (values[j + kOffset.SKEWY_1] = container.skew._y) - values[j + kOffset.SKEWY_0]!;
-        deltaPivotX = (values[j + kOffset.PIVOTX_1] = container.pivot._x) - values[j + kOffset.PIVOTX_0]!;
-        deltaPivotY = (values[j + kOffset.PIVOTY_1] = container.pivot._y) - values[j + kOffset.PIVOTY_0]!;
+        const deltaPosX = (values[j + kOffset.POSX_1] = container.position._x) - values[j + kOffset.POSX_0]!;
+        const deltaPosY = (values[j + kOffset.POSY_1] = container.position._y) - values[j + kOffset.POSY_0]!;
+        const deltaScaleX = (values[j + kOffset.SCALEX_1] = container.scale._x) - values[j + kOffset.SCALEX_0]!;
+        const deltaScaleY = (values[j + kOffset.SCALEY_1] = container.scale._y) - values[j + kOffset.SCALEY_0]!;
+        const deltaRot = (values[j + kOffset.ROT_1] = container.rotation) - values[j + kOffset.ROT_0]!;
+        const deltaSkewX = (values[j + kOffset.SKEWX_1] = container.skew._x) - values[j + kOffset.SKEWX_0]!;
+        const deltaSkewY = (values[j + kOffset.SKEWY_1] = container.skew._y) - values[j + kOffset.SKEWY_0]!;
+        const deltaPivotX = (values[j + kOffset.PIVOTX_1] = container.pivot._x) - values[j + kOffset.PIVOTX_0]!;
+        const deltaPivotY = (values[j + kOffset.PIVOTY_1] = container.pivot._y) - values[j + kOffset.PIVOTY_0]!;
 
         // apply interpolation (otherwise remain in t=1 state):
-        changeMask = 0;
+        let changeMask = 0;
 
         if (
           (deltaPosX !== 0 || deltaPosY !== 0)
@@ -448,11 +437,9 @@ export class ContainerInterpolator
 
     this.unlerp = (): void =>
     {
-      let container: Container;
-
       for (let i = 0; i < count; i++)
       {
-        container = containers[i]!;
+        const container = containers[i]!;
 
         if (container === undefined || container.destroyed)
         {
@@ -462,7 +449,7 @@ export class ContainerInterpolator
         // reset local transform
         const j = i * containerElements;
 
-        changeMask = values[j + kOffset.FLAGS]!;
+        const changeMask = values[j + kOffset.FLAGS]!;
 
         if (changeMask === 0)
         {
