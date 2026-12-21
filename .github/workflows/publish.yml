@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - package.json
+      - .github/workflows/publish.yml
+  workflow_dispatch:
 
 jobs:
   check-version:
@@ -13,18 +15,18 @@ jobs:
       changed: ${{ steps.check.outputs.changed }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - name: Check if version changed
+      - name: Check if this version is unpublished
         id: check
+        # compares against npm, not the previous commit: one push can carry several
         run: |
-          PREV=$(git show HEAD~1:package.json | node -p "JSON.parse(require('fs').readFileSync('/dev/stdin','utf8')).version" 2>/dev/null || echo "none")
+          NAME=$(node -p "require('./package.json').name")
           CURR=$(node -p "require('./package.json').version")
-          echo "Previous: $PREV, Current: $CURR"
-          if [ "$PREV" != "$CURR" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
+          if npm view "$NAME@$CURR" version --silent | grep -q .; then
+            echo "$NAME@$CURR is already published"
             echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "$NAME@$CURR is unpublished"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
   publish:
