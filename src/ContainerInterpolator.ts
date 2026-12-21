@@ -7,6 +7,47 @@ interface PixiCompatibilityContainer
    * @internal
    */
   culled?: boolean | undefined;
+
+  /**
+   * @internal
+   */
+  _$hasDoubleTransform?: boolean;
+}
+
+interface PointLike
+{
+  x: number;
+  y: number;
+  set: (x: number, y: number) => void;
+}
+
+/**
+ * Store a fraction in each transform field, then restore it, so V8 stores
+ * them as doubles from now on.
+ *
+ * Otherwise, the first fraction written to a field that held integers
+ * replaces the hidden class of every container that shares it. Containers
+ * that are only read keep the old class, and while `capture` and `lerp` keep
+ * reading them, V8 abandons optimizing those functions every time it tries.
+ */
+function useDoubleTransform(container: Container): void
+{
+  const rotation = container.rotation;
+  container.rotation = 0.5;
+  container.rotation = rotation;
+
+  useDoublePoint(container.position);
+  useDoublePoint(container.scale);
+  useDoublePoint(container.skew);
+  useDoublePoint(container.pivot);
+}
+
+function useDoublePoint(point: PointLike): void
+{
+  const x = point.x;
+  const y = point.y;
+  point.set(0.5, 0.5);
+  point.set(x, y);
 }
 
 export interface ContainerInterpolatorOptions
@@ -245,6 +286,12 @@ export class ContainerInterpolator
       {
         // skip container and children
         return;
+      }
+
+      if ((container as PixiCompatibilityContainer)._$hasDoubleTransform !== true)
+      {
+        useDoubleTransform(container);
+        (container as PixiCompatibilityContainer)._$hasDoubleTransform = true;
       }
 
       const isInterpolated =
