@@ -29,6 +29,16 @@ describe("ContainerInterpolator", () =>
     expect(root.rotation).toBeCloseTo(Math.PI / 4);
   });
 
+  test("capture leaves skew and pivot unchanged", () =>
+  {
+    root.skew.set(1, 2);
+    root.pivot.set(3, 4);
+
+    interpolator.capture(root);
+
+    expect([root.skew.x, root.skew.y, root.pivot.x, root.pivot.y]).toEqual([1, 2, 3, 4]);
+  });
+
   describe("lerp()", () =>
   {
     it("interpolates position halfway when t=0.5", () =>
