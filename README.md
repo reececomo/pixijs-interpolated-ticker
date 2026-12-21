@@ -194,7 +194,7 @@ new InterpolatedTicker(options: {
      * updates a second): as smooth, and one update sooner. Switches after
      * about 60 renders in step, and back when they stop.
      *
-     * @default false
+     * @default true
      */
     drawLatestWhenInStep?: boolean;
 

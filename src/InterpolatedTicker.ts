@@ -113,7 +113,7 @@ export interface InterpolatedTickerOptions
    * It switches after about 60 renders in step, and back on a render with no
    * update or two out of step in a row, so it never flips frame to frame.
    *
-   * @default false
+   * @default true
    */
   drawLatestWhenInStep?: boolean;
 
@@ -240,7 +240,7 @@ export class InterpolatedTicker
     this.renderer = options.renderer;
     this.stage = options.stage;
     this._$interpolationOptions = options.interpolationOptions;
-    this._$drawLatestWhenInStep = options.drawLatestWhenInStep ?? false;
+    this._$drawLatestWhenInStep = options.drawLatestWhenInStep ?? true;
 
     this._$maxFrameTimeMS = options.maxFrameTimeMS ?? this.fixedDeltaMS * 3;
     this._$renderIntervalToleranceMS = options.renderIntervalToleranceMS ?? 7;
@@ -443,6 +443,9 @@ export class InterpolatedTicker
         clock.renderthen = rendernow;
 
         if (drawLatestWhenInStep) trackStep();
+
+        // the render that switches back has no capture yet, so it draws the
+        // latest once more
         if (this._$drawsLatest) blendFrame = false;
 
         const progress = blendFrame ? clock.accumulatedMS/fixedDeltaMS : 1;

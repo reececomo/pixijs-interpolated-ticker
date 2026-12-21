@@ -177,7 +177,8 @@ describe("InterpolatedTicker", () =>
 
   test("passes progress to render hook and interpolator", () =>
   {
-    const ticker = new InterpolatedTicker({ renderer, stage, fixedDeltaMS: 10 });
+    // unsnapped: a 3ms frame would otherwise snap to a third of an update
+    const ticker = new InterpolatedTicker({ renderer, stage, fixedDeltaMS: 10, drawLatestWhenInStep: false });
     const update = jest.fn();
     const render = jest.fn();
     ticker.start({ update, render });
@@ -399,7 +400,7 @@ describe("InterpolatedTicker with drawLatestWhenInStep", () =>
   });
 
   /** The progress of each render, at a steady display refresh rate. */
-  function renderProgress(displayHz: number, frames: number, drawLatestWhenInStep = true)
+  function renderProgress(displayHz: number, frames: number, drawLatestWhenInStep?: boolean)
   {
     const ticker = new InterpolatedTicker({
       renderer: { render: jest.fn() },
@@ -463,16 +464,51 @@ describe("InterpolatedTicker with drawLatestWhenInStep", () =>
     expect(ticker.drawsLatest).toBe(false);
   });
 
-  test("is off by default", () =>
+  test("can be turned off", () =>
   {
-    const ticker = new InterpolatedTicker({ renderer: { render: jest.fn() }, stage: new Container() });
-    const progress: number[] = [];
+    const { progress, ticker } = renderProgress(60, 200, false);
 
-    ticker.start({ update: jest.fn(), render: (_, p) => progress.push(p) });
-    for (let frame = 1; frame <= 200; frame++) { now += 1000 / 60; rafCb!(now); }
+    expect(progress.every((p) => p < 1)).toBe(true);
+    expect(ticker.drawsLatest).toBe(false);
+  });
+
+  /**
+   * Simulation time each render shows, at the given display rates in turn.
+   */
+  function shownTimes(phases: Array<[hz: number, frames: number]>)
+  {
+    let updates = 0;
+    const shown: number[] = [];
+    const ticker = new InterpolatedTicker({
+      renderer: { render: jest.fn() },
+      stage: new Container(),
+      fixedDeltaMS: UPDATE_120,
+      maxFrameTimeMS: 1000,
+    });
+
+    ticker.start({
+      update: () => updates++,
+      render: (_, p) => shown.push((updates - 1 + p) * UPDATE_120),
+    });
+
+    for (const [hz, frames] of phases)
+    {
+      for (let frame = 0; frame < frames; frame++)
+      {
+        now += 1000 / hz;
+        rafCb!(now);
+      }
+    }
+
     ticker.stop();
 
-    expect(progress.some((p) => p < 1)).toBe(true);
-    expect(ticker.drawsLatest).toBe(false);
+    return shown;
+  }
+
+  test("never goes back in time when it switches", () =>
+  {
+    const shown = shownTimes([[60, 200], [144, 300], [60, 300]]);
+
+    for (let i = 1; i < shown.length; i++) expect(shown[i]).toBeGreaterThanOrEqual(shown[i - 1]!);
   });
 });
