@@ -386,3 +386,93 @@ describe("InterpolatedTicker with a v8 renderer", () =>
     expect(legacy.render).toHaveBeenNthCalledWith(2, stage);
   });
 });
+
+describe("InterpolatedTicker with drawLatestWhenInStep", () =>
+{
+  const UPDATE_120 = 1000 / 120;
+
+  beforeEach(() =>
+  {
+    now = 0;
+    capture.mockClear();
+    lerp.mockClear();
+  });
+
+  /** The progress of each render, at a steady display refresh rate. */
+  function renderProgress(displayHz: number, frames: number, drawLatestWhenInStep = true)
+  {
+    const ticker = new InterpolatedTicker({
+      renderer: { render: jest.fn() },
+      stage: new Container(),
+      fixedDeltaMS: UPDATE_120,
+      maxFrameTimeMS: 1000,
+      drawLatestWhenInStep,
+    });
+    const progress: number[] = [];
+
+    ticker.start({ update: jest.fn(), render: (_, p) => progress.push(p) });
+
+    const start = now;
+    for (let frame = 1; frame <= frames; frame++)
+    {
+      now = start + frame * 1000 / displayHz;
+      rafCb!(now);
+    }
+
+    ticker.stop();
+
+    return { progress, ticker };
+  }
+
+  test.each([30, 60, 120])("draws the latest update on a %iHz display", (hz) =>
+  {
+    const { progress, ticker } = renderProgress(hz, 200);
+
+    expect(progress.slice(100).every((p) => p === 1)).toBe(true);
+    expect(ticker.drawsLatest).toBe(true);
+  });
+
+  test("stops capturing and lerping once it draws the latest", () =>
+  {
+    renderProgress(60, 200);
+
+    // ~61 renders to switch, out of 200
+    expect(capture.mock.calls.length).toBeLessThan(70);
+    expect(lerp.mock.calls.length).toBeLessThanOrEqual(capture.mock.calls.length);
+  });
+
+  test("stays on the latest update through 59.94Hz corrections", () =>
+  {
+    const { progress } = renderProgress(59.94, 3000);
+
+    expect(progress.slice(100).every((p) => p === 1)).toBe(true);
+  });
+
+  test("blends until the display has kept in step for a while", () =>
+  {
+    const { progress } = renderProgress(60, 200);
+
+    expect(progress.slice(0, 50).every((p) => p === 0)).toBe(true);
+  });
+
+  test.each([144, 240, 50])("keeps blending on a %iHz display", (hz) =>
+  {
+    const { progress, ticker } = renderProgress(hz, 500);
+
+    expect(progress.slice(100).some((p) => p < 1)).toBe(true);
+    expect(ticker.drawsLatest).toBe(false);
+  });
+
+  test("is off by default", () =>
+  {
+    const ticker = new InterpolatedTicker({ renderer: { render: jest.fn() }, stage: new Container() });
+    const progress: number[] = [];
+
+    ticker.start({ update: jest.fn(), render: (_, p) => progress.push(p) });
+    for (let frame = 1; frame <= 200; frame++) { now += 1000 / 60; rafCb!(now); }
+    ticker.stop();
+
+    expect(progress.some((p) => p < 1)).toBe(true);
+    expect(ticker.drawsLatest).toBe(false);
+  });
+});
